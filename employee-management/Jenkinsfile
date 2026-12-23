@@ -2,7 +2,7 @@ pipeline {
   agent any
   options { timestamps(); disableConcurrentBuilds() }
   parameters {
-    string(name:'REGISTRY', defaultValue:'docker.io/your-dockerhub-user', description:'Registry namespace')
+    string(name:'REGISTRY', defaultValue:'docker.io/your-dockerhub-user', description:'Container registry namespace')
     string(name:'IMAGE_PREFIX', defaultValue:'employee', description:'Image prefix')
     string(name:'K8S_NAMESPACE', defaultValue:'employee', description:'Kubernetes namespace')
     booleanParam(name:'DEPLOY_TO_K8S', defaultValue:false, description:'Deploy after scan and push')
@@ -11,23 +11,27 @@ pipeline {
     stage('Checkout') { steps { checkout scm } }
     stage('Backend tests') {
       steps {
-        sh '''
-          python3 -m venv .venv
-          . .venv/bin/activate
-          pip install -r backend/requirements.txt
-          cd backend
-          DATABASE_URL=sqlite:///ci.db pytest -q
-        '''
+        dir('employee-management') {
+          sh '''
+            python3 -m venv .venv
+            . .venv/bin/activate
+            pip install -r backend/requirements.txt
+            cd backend
+            DATABASE_URL=sqlite:///ci.db pytest -q
+          '''
+        }
       }
     }
     stage('Build images') {
       steps {
         script {
-          env.IMAGE_TAG = sh(returnStdout:true, script:'git rev-parse --short=12 HEAD').trim()
+          env.IMAGE_TAG = sh(returnStdout:true,script:'git rev-parse --short=12 HEAD').trim()
           env.API_IMAGE = "${params.REGISTRY}/${params.IMAGE_PREFIX}-api:${env.IMAGE_TAG}"
           env.UI_IMAGE = "${params.REGISTRY}/${params.IMAGE_PREFIX}-ui:${env.IMAGE_TAG}"
         }
-        sh 'docker build -t "$API_IMAGE" ./backend && docker build -t "$UI_IMAGE" ./frontend'
+        dir('employee-management') {
+          sh 'docker build -t "$API_IMAGE" ./backend && docker build -t "$UI_IMAGE" ./frontend'
+        }
       }
     }
     stage('Trivy scan') {
@@ -42,18 +46,23 @@ pipeline {
         }
       }
     }
-    stage('Deploy') {
+    stage('Deploy to Kubernetes') {
       when { expression { return params.DEPLOY_TO_K8S } }
       steps {
         withCredentials([file(credentialsId:'kubeconfig-file',variable:'KUBECONFIG_FILE')]) {
-          sh '''
-            export KUBECONFIG="$KUBECONFIG_FILE"
-            sed -i "s|YOUR_REGISTRY/employee-api:TAG|$API_IMAGE|" k8s/backend.yaml
-            sed -i "s|YOUR_REGISTRY/employee-ui:TAG|$UI_IMAGE|" k8s/frontend.yaml
-            kubectl apply -f k8s/
-            kubectl -n "$K8S_NAMESPACE" rollout status deploy/backend --timeout=180s
-            kubectl -n "$K8S_NAMESPACE" rollout status deploy/frontend --timeout=180s
-          '''
+          dir('employee-management') {
+            sh '''
+              export KUBECONFIG="$KUBECONFIG_FILE"
+              kubectl apply -f k8s/namespace.yaml
+              kubectl apply -f k8s/configmap.yaml
+              kubectl apply -f k8s/postgres.yaml
+              sed -i "s|YOUR_REGISTRY/employee-api:TAG|$API_IMAGE|" k8s/backend.yaml
+              sed -i "s|YOUR_REGISTRY/employee-ui:TAG|$UI_IMAGE|" k8s/frontend.yaml
+              kubectl apply -f k8s/backend.yaml -f k8s/frontend.yaml
+              kubectl -n "$K8S_NAMESPACE" rollout status deploy/backend --timeout=180s
+              kubectl -n "$K8S_NAMESPACE" rollout status deploy/frontend --timeout=180s
+            '''
+          }
         }
       }
     }
