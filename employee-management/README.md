@@ -56,7 +56,7 @@ kubectl -n employee get pods,svc
 The in-cluster PostgreSQL StatefulSet is for labs only. Production should use managed PostgreSQL such as Amazon RDS/Aurora, private networking, encryption, backups and managed secret rotation. The API creates tables at startup for this learning project; use Alembic/Flask-Migrate migrations in production.
 
 ## Jenkins pipeline
-The Jenkins agent requires Docker, Python 3, kubectl and Trivy. Add:
+The Jenkins agent requires Docker, Python 3, kubectl and Trivy. Configure the Jenkins job's Pipeline script path as `employee-management/Jenkinsfile`. Before enabling DEPLOY_TO_K8S, create the namespace-scoped `employee-db` Secret described above in the target cluster. Add:
 - registry-credentials: registry username/password
 - kubeconfig-file: secret file with least-privilege cluster access
 
